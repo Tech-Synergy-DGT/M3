@@ -34,8 +34,6 @@ button.alt{background:transparent;color:var(--acc);border:1px solid var(--acc)}
 <body>
 <main>
 <h1>MMPI-3 report &rarr; Word</h1>
-<p class="sub">Drop in the Interpretive Report PDF. The narrative (Synopsis through Treatment Considerations) is pulled out with the endnote numbers removed. Everything runs in your browser; the PDF is not uploaded anywhere.</p>
-
 <div class="drop" id="drop" tabindex="0">
   <b>Drop a PDF here, click to choose, or paste one (Ctrl/Cmd+V)</b>
   <span>MMPI-3 Interpretive Report: Clinical Settings</span>
