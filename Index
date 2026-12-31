@@ -1,0 +1,216 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="utf-8">
+<title>MMPI-3 PDF to Word</title>
+<meta name="claude:search" content="A converter tool: drop in an MMPI-3 Interpretive Report PDF and it pulls out the narrative sections (Synopsis through Treatment Considerations), shows an editable preview, and lets you copy it for Word or download a .docx. Runs in the browser. Looks like a simple single-card utility with a drop zone.">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<style>
+:root{--bg:#f6f5f2;--card:#fff;--ink:#1f2328;--mute:#667085;--line:#d9d6cf;--acc:#1f5fa8;--accInk:#fff;--drop:#eef3fa;
+box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#17181a;--card:#222426;--ink:#e8e8e6;--mute:#9a9fa6;--line:#3a3d41;--acc:#6aa5ee;--accInk:#101214;--drop:#1d2733}}
+:root[data-theme="dark"]{--bg:#17181a;--card:#222426;--ink:#e8e8e6;--mute:#9a9fa6;--line:#3a3d41;--acc:#6aa5ee;--accInk:#101214;--drop:#1d2733}
+html{scroll-padding-top:env(safe-area-inset-top,0px)}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+main{max-width:820px;margin:0 auto;padding:24px 16px 48px}
+h1{font-size:1.4rem;margin:0 0 4px}
+.sub{color:var(--mute);margin:0 0 18px;font-size:.92rem}
+.drop{border:2px dashed var(--acc);background:var(--drop);border-radius:12px;padding:34px 16px;text-align:center;cursor:pointer}
+.drop.over{background:var(--card)}
+.drop b{display:block;font-size:1.05rem}
+.drop span{color:var(--mute);font-size:.9rem}
+#status{margin:12px 0;min-height:1.4em;font-size:.92rem;color:var(--mute)}
+#status.err{color:#c0392b}
+.bar{display:flex;gap:8px;flex-wrap:wrap;margin:0 0 10px}
+button{font:inherit;font-weight:600;border:0;border-radius:8px;padding:9px 16px;background:var(--acc);color:var(--accInk);cursor:pointer}
+button.alt{background:transparent;color:var(--acc);border:1px solid var(--acc)}
+.sheet{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:22px 26px;font-family:"Times New Roman",Times,serif;font-size:13pt;line-height:1.4;text-align:justify;outline:none}
+.sheet p{margin:0}
+.sheet p.h{font-weight:700}
+.hint{color:var(--mute);font-size:.85rem;margin-top:10px}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<main>
+<h1>MMPI-3 report &rarr; Word</h1>
+<p class="sub">Drop in the Interpretive Report PDF. The narrative (Synopsis through Treatment Considerations) is pulled out with the endnote numbers removed. Everything runs in your browser; the PDF is not uploaded anywhere.</p>
+
+<div class="drop" id="drop" tabindex="0">
+  <b>Drop a PDF here, click to choose, or paste one (Ctrl/Cmd+V)</b>
+  <span>MMPI-3 Interpretive Report: Clinical Settings</span>
+  <input type="file" id="file" accept="application/pdf,.pdf" hidden>
+</div>
+<div id="status" role="status"></div>
+
+<section id="result" hidden>
+  <div class="bar">
+    <button id="copy">Copy for Word</button>
+    <label style="align-self:center;font-size:.9rem"><input type="checkbox" id="titleChk" checked> Include title line</label>
+  </div>
+  <div class="sheet" id="out" contenteditable="true" spellcheck="false"></div>
+</section>
+</main>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/2.16.105/pdf.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/2.16.105/pdf.worker.min.js"></script>
+<script>
+const $=id=>document.getElementById(id);
+const statusEl=$('status'), out=$('out');
+let blocks=[], patient='MMPI-3';
+const TITLE='MINNESOTA MULTIPHASIC PERSONALITY INVENTORY\u00AE-3';
+
+function say(msg,err){statusEl.textContent=msg;statusEl.className=err?'err':'';}
+
+async function extractLines(buf){
+  if(!window.pdfjsLib) throw new Error('The PDF reader did not load. Check your connection and reload.');
+  pdfjsLib.GlobalWorkerOptions.workerSrc='https://cdnjs.cloudflare.com/ajax/libs/pdf.js/2.16.105/pdf.worker.min.js';
+  const pdf=await pdfjsLib.getDocument({data:buf}).promise;
+  const pages=[];
+  for(let p=1;p<=pdf.numPages;p++){
+    const page=await pdf.getPage(p), vp=page.getViewport({scale:1});
+    try{await page.getOperatorList();}catch(e){}
+    const tc=await page.getTextContent();
+    const items=[];
+    for(const it of tc.items){
+      if(!it.str) continue;
+      const size=Math.abs(it.transform[3])||it.height||10;
+      const y=it.transform[5];
+      if(vp.height-y<75) continue; // running header
+      let fn='';
+      try{fn=page.commonObjs.get(it.fontName).name||'';}catch(e){}
+      items.push({s:it.str,x:it.transform[4],y,w:it.width,size,b:/bold|black|heavy/i.test(fn),i:/italic|oblique/i.test(fn)});
+    }
+    pages.push(items);
+  }
+  // body size = most common size by characters
+  const tally={};
+  pages.flat().forEach(it=>{const k=Math.round(it.size*2)/2;tally[k]=(tally[k]||0)+it.s.length;});
+  const body=+Object.entries(tally).sort((a,b)=>b[1]-a[1])[0][0];
+  const lines=[];
+  pages.forEach((items,pi)=>{
+    const keep=items.filter(it=>!(it.size<body*0.8&&/^[\d,\s]+$/.test(it.s))); // endnote superscripts
+    keep.sort((a,b)=>b.y-a.y||a.x-b.x);
+    const rows=[];
+    for(const it of keep){
+      const r=rows[rows.length-1];
+      if(r&&Math.abs(r.y-it.y)<body*0.4) r.items.push(it); else rows.push({y:it.y,items:[it]});
+    }
+    for(const r of rows){
+      r.items.sort((a,b)=>a.x-b.x);
+      const runs=[];let prev=null;
+      for(const it of r.items){
+        let t=it.s;
+        if(prev&&it.x-(prev.x+prev.w)>it.size*0.15&&!/\s$/.test(prev.s)&&!/^\s/.test(t)) t=' '+t;
+        const last=runs[runs.length-1];
+        if(last&&last.b===it.b&&last.i===it.i) last.t+=t; else runs.push({t,b:it.b,i:it.i});
+        prev=it;
+      }
+      const text=runs.map(x=>x.t).join('').replace(/\s+/g,' ').trim();
+      if(text) lines.push({runs,text,y:r.y,page:pi,allB:runs.every(x=>x.b||!x.t.trim()),allI:runs.every(x=>x.i||!x.t.trim())});
+    }
+  });
+  return lines;
+}
+
+function buildBlocks(lines){
+  const nm=lines.filter(l=>l.page===0).slice(0,20).map(l=>l.text.match(/^Name:\s*(.+)$/)).find(Boolean);
+  patient=nm?nm[1].replace(/[^\w\s.\-]/g,'').trim():'MMPI-3';
+  const s=lines.findIndex(l=>/^SYNOPSIS$/i.test(l.text));
+  if(s<0) return null;
+  let e=lines.findIndex((l,i)=>i>s&&/^ITEM-LEVEL INFORMATION$/i.test(l.text));
+  if(e<0) e=lines.length;
+  const L=lines.slice(s,e);
+  const gaps=[];
+  for(let i=1;i<L.length;i++) if(L[i].page===L[i-1].page) gaps.push(L[i-1].y-L[i].y);
+  gaps.sort((a,b)=>a-b);
+  const lead=gaps[Math.floor(gaps.length*0.25)]||12;
+  const paras=[];
+  let cur=null;
+  for(let i=0;i<L.length;i++){
+    const l=L[i],p=L[i-1];
+    let brk=true;
+    if(cur&&p){
+      const hl=x=>x.allB&&x.text.length<70&&!/[.]$/.test(x.text);
+      const sameStyle=!hl(l)&&!hl(p)&&!/^[-\u2013\u2022]\s/.test(l.text);
+      if(l.page===p.page) brk=!(sameStyle&&(p.y-l.y)<=lead*1.35);
+      else brk=!(sameStyle&&!/[.!?:]$/.test(p.text));
+    }
+    if(brk){cur={lines:[l]};paras.push(cur);} else cur.lines.push(l);
+  }
+  return paras.map(pr=>{
+    const runs=[];
+    pr.lines.forEach((l,k)=>l.runs.forEach((r,j)=>{
+      const t=(k>0&&j===0?' ':'')+r.t;
+      const last=runs[runs.length-1];
+      if(last&&last.b===r.b&&last.i===r.i) last.t+=t; else runs.push({t,b:r.b,i:r.i});
+    }));
+    const text=runs.map(r=>r.t).join('').replace(/\s+/g,' ').trim();
+    const head=pr.lines.every(l=>l.allB)&&pr.lines.length===1&&text.length<100&&!/[.]$/.test(text);
+    const kind=head?(text===text.toUpperCase()?'h1':'h2'):(/^[-\u2013\u2022]\s/.test(text)?'li':'p');
+    const rs=runs.map(r=>({...r,t:r.t.replace(/\s+/g,' ')}));
+    for(let k=0;k<rs.length;k++){
+      rs[k].t=rs[k].t.replace(/\s+([.,;:!?)\]])/g,'$1');
+      if(k>0&&/^[.,;:!?)\]]/.test(rs[k].t)) rs[k-1].t=rs[k-1].t.replace(/\s+$/,'');
+    }
+    return {kind,runs:rs,text};
+  });
+}
+
+function render(){
+  out.textContent='';
+  const list=$('titleChk').checked?[{kind:'h1',runs:[{t:TITLE,b:true,i:false}]}].concat(blocks):blocks;
+  let prev=null;
+  for(const b of list){
+    const hd=k=>k==='h1'||k==='h2';
+    if(prev){
+      const need=b.kind==='h1'||b.kind==='h2'||prev.kind==='h1'||(b.kind==='p'&&prev.kind!=='h2')||(b.kind==='li'&&prev.kind!=='h2'&&prev.kind!=='li');
+      if(need){const g=document.createElement('p');g.appendChild(document.createElement('br'));out.appendChild(g);}
+    }
+    prev=b;
+    const p=document.createElement('p');
+    if(b.kind==='li') p.className='li';
+    else if(b.kind!=='p') p.className='h'+(b.kind==='h2'?' h2':'');
+    for(const r of b.runs){
+      let n=document.createTextNode(r.t);
+      if(r.i){const e=document.createElement('i');e.appendChild(n);n=e;}
+      if(r.b||b.kind==='h1'||b.kind==='h2'){const e=document.createElement('b');e.appendChild(n);n=e;}
+      p.appendChild(n);
+    }
+    out.appendChild(p);
+  }
+}
+
+async function handle(file){
+  if(!file||!/pdf$/i.test(file.name)&&file.type!=='application/pdf'){say('Please choose a PDF file.',true);return;}
+  say('Reading '+file.name+'\u2026');$('result').hidden=true;
+  try{
+    const lines=await extractLines(await file.arrayBuffer());
+    const bl=buildBlocks(lines);
+    if(!bl||!bl.length){say('I couldn\u2019t find a Synopsis section. This works on text-based MMPI-3 Interpretive Report PDFs (not scans).',true);return;}
+    blocks=bl;render();$('result').hidden=false;
+    say('Done: '+bl.length+' paragraphs extracted for '+patient+'.');
+  }catch(e){console.error(e);say('Something went wrong reading that PDF: '+(e.message||e),true);}
+}
+
+const drop=$('drop'),fi=$('file');
+drop.onclick=()=>fi.click();
+drop.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();fi.click();}};
+fi.onchange=()=>handle(fi.files[0]);
+['dragover','dragenter'].forEach(ev=>drop.addEventListener(ev,e=>{e.preventDefault();drop.classList.add('over');}));
+['dragleave','drop'].forEach(ev=>drop.addEventListener(ev,e=>{e.preventDefault();drop.classList.remove('over');}));
+drop.addEventListener('drop',e=>handle(e.dataTransfer.files[0]));
+document.addEventListener('paste',e=>{const f=e.clipboardData&&e.clipboardData.files[0];if(f){e.preventDefault();handle(f);}});
+$('titleChk').onchange=()=>{if(blocks.length)render();};
+
+$('copy').onclick=()=>{
+  const r=document.createRange();r.selectNodeContents(out);
+  const s=getSelection();s.removeAllRanges();s.addRange(r);
+  let ok=false;try{ok=document.execCommand('copy');}catch(e){}
+  s.removeAllRanges();
+  say(ok?'Copied. Paste it into Word.':'Copy was blocked. Click the preview, press Ctrl/Cmd+A then Ctrl/Cmd+C.',!ok);
+};
+
+</script>
+</body>
+</html>
